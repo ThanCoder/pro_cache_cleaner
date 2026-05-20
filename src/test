@@ -1,0 +1,104 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use dirs; // home_dir() သုံးဖို့ ခေါ်လိုက်တယ်
+
+struct CacheProject {
+    project_path: PathBuf,
+    cache_paths: Vec<PathBuf>, // Multi-path ဖြစ်သွားပြီ
+    project_type: String,
+    size_bytes: u64,
+}
+
+fn main() {
+    // 🏠 ၁။ Platform အလိုက် Home Directory ကို အော်တို ရယူခြင်း
+    let home_dir = match dirs::home_dir() {
+        Some(path) => path,
+        None => {
+            println!("❌ Error: Home Directory ကို ရှာမတွေ့ပါ။");
+            return;
+        }
+    };
+
+    // Home folder အောက်က 'project' လမ်းကြောင်းကို ဆောက်တယ်
+    // Windows: C:\Users\Name\project
+    // Linux/macOS: /home/name/project
+    let root_dir = home_dir.join("project"); 
+    println!("🔍 Scanning folder: {}", root_dir.display());
+
+    let mut cache_projects: Vec<CacheProject> = Vec::new();
+
+    if !root_dir.exists() {
+        println!("❌ Error: လမ်းကြောင်း မရှိသေးပါ။ '{}' ကို အရင်ဆောက်ပေးပါ။", root_dir.display());
+        return;
+    }
+
+    // ၂။ Folder ထဲက Project တွေကို Scan ဖတ်မယ်
+    if let Ok(entries) = fs::read_dir(&root_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            
+            if path.is_dir() {
+                let mut found_caches: Vec<PathBuf> = Vec::new();
+                let mut proj_type = "Unknown";
+
+                // --- Flutter / Dart Project မျိုးဆိုရင် (Multi-path စစ်ဆေးခြင်း) ---
+                // Flutter မှာ .dart_tool/ ရော build/ ရော ရှိနိုင်ပါတယ်
+                let flutter_indicators = vec![".dart_tool", "build", "android/.gradle"];
+                let mut is_flutter = false;
+
+                for cache_name in flutter_indicators {
+                    let potential_cache = path.join(cache_name);
+                    if potential_cache.is_dir() {
+                        found_caches.push(potential_cache);
+                        is_flutter = true;
+                    }
+                }
+                
+                if is_flutter {
+                    proj_type = "Flutter";
+                }
+
+                // --- တခြား ပုံမှန် Rust သို့မဟုတ် Node.js Project စစ်ဆေးခြင်း ---
+                if !is_flutter {
+                    if path.join("target").is_dir() {
+                        found_caches.push(path.join("target"));
+                        proj_type = "Rust";
+                    } else if path.join("node_modules").is_dir() {
+                        found_caches.push(path.join("node_modules"));
+                        proj_type = "Node.js";
+                    }
+                }
+
+                // Cache လမ်းကြောင်း တစ်ခုခု တွေ့တယ်ဆိုရင် Struct ထဲ ထည့်မယ်
+                if !found_caches.is_empty() {
+                    // တွေ့ရှိသမျှ Cache paths အားလုံးရဲ့ စုစုပေါင်း Size ကို တွက်မယ်
+                    let mut project_cache_size = 0;
+                    for cache_path in &found_caches {
+                        project_cache_size += fs_extra::dir::get_size(cache_path).unwrap_or(0);
+                    }
+
+                    cache_projects.push(CacheProject {
+                        project_path: path,
+                        cache_paths: found_caches,
+                        project_type: proj_type.to_string(),
+                        size_bytes: project_cache_size,
+                    });
+                }
+            }
+        }
+    }
+
+    // ၃။ ရလာတဲ့ ရလဒ်ကို စမ်းထုတ်ကြည့်မယ်
+    for proj in cache_projects {
+        let size_mb = (proj.size_bytes as f64) / 1024.0 / 1024.0;
+        println!("\n📁 Project: {} [{}] ({:.2} MB)", 
+            proj.project_path.file_name().unwrap().to_string_lossy(), 
+            proj.project_type, 
+            size_mb
+        );
+        println!("   🧹 ဖျက်မယ့် Cache လမ်းကြောင်းများ:");
+        for cache in proj.cache_paths {
+            println!("    - {}", cache.display());
+        }
+    }
+}
